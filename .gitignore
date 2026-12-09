@@ -1,0 +1,6 @@
+.env
+*.env
+*Seed.json
+*backup*.json
+__pycache__/
+*.zip
