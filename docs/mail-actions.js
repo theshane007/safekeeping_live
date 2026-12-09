@@ -31,7 +31,7 @@
       let actions=E('div','mail-actions');add(actions,A(p.mail_url,'Open Gmail'));add(actions,A(p.action_url,'Open form / listing'));if(r.record_id&&data.some(x=>String(x.id)===keyFor(r)))actions.append(B('View dashboard record',()=>{showPage('pipeline');openDrawer(keyFor(r));}));right.append(actions);row.append(left,mid,right);root.append(row);
     }
   }
-  async function refreshMail(){if(!ready||!owner||mailBusy)return;mailBusy=true;try{let r=await sk.from('sk_mail_applications').select('application_key,record_id,payload,last_activity,synced_at').eq('owner',owner).order('last_activity',{ascending:false}).limit(1000);if(r.error)throw r.error;mailRows=r.data||[];mailLoaded=true;mailError='';let last=mailRows.map(x=>x.synced_at).sort().pop();$('mail-sync').textContent='Personal Gmail · '+mailRows.length+' application summaries · '+(last?'Last stored update '+new Date(last).toLocaleString():'No mail sync yet');nav.textContent='Mail & follow-ups · '+mailRows.filter(x=>due(x.payload)).length+' due';renderMail();if(!currentId&&!intakeSelected)render();}catch(e){mailError=e.message||String(e);$('mail-sync').textContent='Mail summaries unavailable: '+mailError;renderMail()}finally{mailBusy=false}}
+  async function refreshMail(){if(!ready||!owner||mailBusy)return;mailBusy=true;try{let r=await sk.from('sk_mail_applications').select('application_key,record_id,payload,last_activity,synced_at').eq('owner',owner).order('last_activity',{ascending:false}).limit(1000);if(r.error)throw r.error;mailRows=r.data||[];mailLoaded=true;mailError='';let last=mailRows.map(x=>x.synced_at).sort().pop();$('mail-sync').textContent='Personal Gmail · '+mailRows.length+' application summaries · '+(last?'Last stored update '+new Date(last).toLocaleString():'No mail sync yet');nav.textContent='Mail & follow-ups · '+mailRows.filter(x=>due(x.payload)).length+' due';renderMail();renderDesk();if(!currentId&&!intakeSelected)render();}catch(e){mailError=e.message||String(e);$('mail-sync').textContent='Mail summaries unavailable: '+mailError;renderMail();renderDesk()}finally{mailBusy=false}}
   const originalPage=showPage;showPage=function(p){if(p==='mail'){originalPage('pipeline');$('pipeline-page').hidden=true;$('intake-page').hidden=true;$('nav-pipeline').classList.remove('active');$('nav-intake').classList.remove('active');nav.classList.add('active');panel.hidden=false;renderMail();refreshMail();}else{panel.hidden=true;nav.classList.remove('active');originalPage(p);}};
   const oldRender=render;
   render=function(){oldRender();let header=document.querySelector('.tbl thead tr');if(header&&header.cells.length===5)header.deleteCell(4);
@@ -47,5 +47,46 @@
   const oldReview=reviewCandidate;reviewCandidate=function(id){oldReview(id);let f=$('review-dialog').querySelector('button[type="submit"]');if(f)f.textContent='Accept & add to dashboard';};
   const oldDrawer=openDrawer;openDrawer=function(id){oldDrawer(id);let r=mailFor(id);if(r){let p=r.payload,sec=E('section');sec.append(E('h3','','Personal Gmail evidence'),E('p','',p.status+' · '+r.last_activity),E('p','',p.next_step));add(sec,A(p.mail_url,'Open Gmail'));add(sec,A(p.action_url,'Open form / listing'));$('drawer').append(sec);}};
   const oldRefresh=cloudRefresh;cloudRefresh=async function(){await oldRefresh();await refreshMail();};
+
+  // Today's Desk derives its counts from the same current, private records as the other pages.
+  function renderDesk(){
+    const root=$('desk-grid');if(!root)return;
+    const today=localISO(localDate()),recent=new Date(localDate());recent.setDate(recent.getDate()-6);
+    const since=localISO(recent);
+    $('desk-date').textContent=localDate().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+    if(!ready){root.replaceChildren(E('p','meta','Sign in to load your daily action brief.'));return;}
+    const openRec=x=>{showPage('pipeline');openDrawer(x.id)};
+    const openLead=c=>{showPage('intake');reviewCandidate(c.id)};
+    const mailLink=r=>{showPage('mail');mailFilter='All';$('mail-cat').value='';$('mail-search').value=r.payload.org;renderMail();};
+    const urgent=data.filter(x=>active(x)&&!outside(x)&&x.kind!=='Opens'&&x.date&&days(x)>=0&&days(x)<=3).sort((a,b)=>days(a)-days(b)||manual(a)-manual(b)||a.org.localeCompare(b.org));
+    const follows=mailRows.filter(r=>r.payload&&due(r.payload)).sort((a,b)=>String(a.payload.follow_up).localeCompare(String(b.payload.follow_up))||String(b.last_activity).localeCompare(String(a.last_activity)));
+    const leads=intake.items.filter(c=>c.status==='Pending').sort((a,b)=>String(b.received).localeCompare(String(a.received)));
+    const mailChanges=mailRows.filter(r=>r.payload&&r.last_activity>=since&&r.last_activity<=today).map(r=>({date:r.last_activity,title:r.payload.org+' — '+r.payload.status,detail:r.payload.next_step||r.payload.title,open:()=>mailLink(r)}));
+    const deadlineChanges=leads.filter(c=>c.existingId&&String(c.received||'').slice(0,10)>=since).map(c=>({date:String(c.received).slice(0,10),title:(c.org||'Existing opportunity')+' — possible deadline change',detail:c.draft?.date?'Proposed date: '+c.draft.date:'Check the official notice',open:()=>openLead(c)}));
+    const changes=[...mailChanges,...deadlineChanges].sort((a,b)=>b.date.localeCompare(a.date));
+    function card(kind,title,description,items,empty,more,go,known=true){
+      let el=E('article','desk-card');el.dataset.kind=kind;
+      let head=E('div','desk-card-head');head.append(E('h3','',title),E('span','desk-count',known?String(items.length):'—'));el.append(head,E('p','desk-caption',description));
+      if(!known)el.append(E('div','desk-empty',mailError?'Mail summaries unavailable; counts not confirmed.':'Loading mail summaries…'));
+      else if(!items.length)el.append(E('div','desk-empty',empty));
+      else for(const x of items.slice(0,3)){let row=E('div','desk-item');row.append(B(x.title,x.open,'desk-item-title'),E('p','',x.detail));el.append(row);}
+      el.append(B(more,go,'desk-more'));return el;
+    }
+    const urgentItems=urgent.map(x=>({title:x.org+' — '+x.title,detail:(days(x)===0?'Due today':days(x)===1?'Due tomorrow':'Due in '+days(x)+' days')+' · '+dateText(x),open:()=>openRec(x)}));
+    const followItems=follows.map(r=>({title:r.payload.org+' — '+r.payload.title,detail:r.payload.next_step||('Review due '+r.payload.follow_up),open:()=>mailLink(r)}));
+    const leadItems=leads.map(c=>({title:c.org?c.org+' — '+(c.title||'Opportunity'):c.url||'Manual lead',detail:(c.draft?.org?'Assessment available':'Awaiting assessment')+' · '+(c.category||'Unclassified'),open:()=>openLead(c)}));
+    root.replaceChildren(
+      card('urgent','Applications due soon','Today through the next 3 days',urgentItems,'No active deadlines in the next 3 days.','View urgent applications',()=>{showPage('pipeline');clearFilters();setMode('Urgent');$('pipeline-title').scrollIntoView({block:'start'});}),
+      card('follow','Follow-ups due','Personal Gmail · suggested review dates',followItems,'No email follow-ups currently due.','View all follow-ups',()=>{showPage('mail');mailFilter='Follow-up due';$('mail-search').value='';$('mail-cat').value='';renderMail();},mailLoaded&&!mailError),
+      card('new','Opportunities to review','Pending discoveries and links you added',leadItems,'No pending opportunities to review.','Open review queue',()=>{showPage('intake');$('intake-status').value='Pending';$('intake-search').value='';$('intake-cat').value='';renderIntake();}),
+      card('changes','What has changed?','Latest 7 calendar days · mail and proposed deadline changes',changes.map(x=>({title:x.title,detail:x.date+' · '+x.detail,open:x.open})),'No recent mail activity or deadline-change suggestions.','View recent correspondence',()=>{showPage('mail');mailFilter='All';$('mail-search').value='';$('mail-cat').value='';renderMail();},mailLoaded&&!mailError)
+    );
+    $('desk-note').textContent='Counts reflect saved dashboard records. Deadlines and suggested follow-ups are separate. '+(mailError?'Mail refresh failed; email counts are unavailable.':'Recent changes use a rolling 7-day window.');
+  }
+  $('desk-refresh').onclick=async()=>{await cloudRefresh();await refreshMail();renderDesk();};
+  const deskRender=render;render=function(){deskRender();renderDesk();};
+  const deskIntake=renderIntake;renderIntake=function(){deskIntake();renderDesk();};
+  setInterval(renderDesk,60000);
+
   render();renderIntake();renderMail();if(ready)refreshMail();setInterval(refreshMail,60000);
 })();
