@@ -1,6 +1,6 @@
 /* Quick capture: uses the existing private, version-checked Intake workspace. */
 function normalizeQuickUrl(raw){
-  try{let u=new URL(raw.trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.')||u.hostname==='localhost')return '';for(let k of [...u.searchParams.keys()]){if(/token|password|secret|signature|session|auth|api.?key|email/i.test(k))return '';if(/^utm_|^(fbclid|gclid|trk|trackingId)$/i.test(k))u.searchParams.delete(k)}return u.href;}catch{return ''}
+  try{let u=new URL(raw.trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.')||u.hostname==='localhost'||/^\d+(?:\.\d+){3}$/.test(u.hostname)||u.hostname.includes(':')||/\.(local|internal|localhost|test|invalid)$/i.test(u.hostname))return '';for(let k of [...u.searchParams.keys()]){if(/token|password|secret|signature|session|auth|api.?key|email/i.test(k))return '';if(/^utm_|^(fbclid|gclid|trk|trackingId)$/i.test(k))u.searchParams.delete(k)}return u.href;}catch{return ''}
 }
 function queueQuickUrl(raw){
   const url=normalizeQuickUrl(raw);
@@ -11,7 +11,7 @@ function queueQuickUrl(raw){
   const s=newSource('Quick link · '+new URL(url).hostname,'Quick URL','Submitted from the opportunity dashboard for daily assessment.');
   const c=addCandidate(s,url,'Manually shared URL — awaiting assessment in daily discovery.');
   if(!c)return {ok:false,message:'Already tracked.'};
-  s.status='Scanned';c.quickCapture=true;return {ok:true,c};
+  s.status='Scanned';c.quickCapture=true;c.assessmentStatus='Unverified';return {ok:true,c};
 }
 document.getElementById('quick-add-form').onsubmit=async e=>{
   e.preventDefault();const input=$('quick-url'),out=$('quick-message'),button=$('quick-submit');
@@ -21,7 +21,7 @@ document.getElementById('quick-add-form').onsubmit=async e=>{
   try{const result=queueQuickUrl(input.value);if(!result.ok){out.textContent=result.message;return;}
     scheduleSave();renderIntake();renderReminder();await flush();
     input.value='';
-    out.textContent=!dirty&&!conflict?'Link saved to Intake. Awaiting daily assessment.':'Link queued in this session; cloud save is not confirmed. Keep this page open or export a backup.';
+    out.textContent=!dirty&&!conflict?'URL quarantined. Content has NOT yet been verified. Check Intake after assessment.':'Link queued in this session; cloud save is not confirmed. Keep this page open or export a backup.';
   }catch(e){out.textContent='Could not confirm save: '+(e.message||String(e));}
   finally{button.disabled=false;}
 };
