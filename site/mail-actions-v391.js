@@ -124,11 +124,11 @@
 
   // Today's Desk derives its counts from the same current, private records as the other pages.
   function renderDesk(){
-    syncConfirmedMail();const root=$('desk-grid');if(!root)return;
+    syncConfirmedMail();const root=$('desk-grid'),hero=$('urgent-hero');if(!root)return;
     const today=localISO(localDate()),recent=new Date(localDate());recent.setDate(recent.getDate()-6);
     const since=localISO(recent);
     $('desk-date').textContent=localDate().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-    if(!ready){root.replaceChildren(E('p','meta','Sign in to load your daily action brief.'));return;}
+    if(!ready){if(hero)hero.replaceChildren();root.replaceChildren(E('p','meta','Sign in to load your daily action brief.'));return;}
     const openRec=x=>{showPage('pipeline');openDrawer(x.id)};
     const openLead=c=>{showPage('intake');reviewCandidate(c.id)};
     const mailLink=r=>{showPage('mail');mailFilter='All';$('mail-cat').value='';$('mail-search').value=r.payload.org;renderMail();};
@@ -146,11 +146,25 @@
       else for(const x of items.slice(0,3)){let row=E('div','desk-item');row.append(B(x.title,x.open,'desk-item-title'),E('p','',x.detail));el.append(row);}
       el.append(B(more,go,'desk-more'));return el;
     }
-    const urgentItems=urgent.map(x=>({title:x.org+' — '+x.title,detail:(days(x)===0?'Due today':days(x)===1?'Due tomorrow':'Due in '+days(x)+' days')+' · '+dateText(x),open:()=>openRec(x)}));
+    const urgentItems=urgent.map(x=>({title:x.org+' — '+x.title,detail:dateText(x)+' · '+(x.cat||'Opportunity')+' · '+(x.status||'Check status')+' · '+(x.priority||'Unranked')+' priority',day:days(x),open:()=>openRec(x)}));
+    const urgentGo=()=>{showPage('pipeline');clearFilters();setMode('Urgent');$('pipeline-title').scrollIntoView({block:'start'});};
+    function urgentPanel(){
+      const el=E('article','desk-card');el.dataset.kind='urgent';el.dataset.empty=String(!urgentItems.length);
+      const head=E('div','desk-card-head');head.append(E('h3','','Application deadlines · next 3 days'),E('span','desk-count',String(urgentItems.length)));el.append(head,E('p','desk-caption','Priority action list · today through the next 3 days · all opportunity categories'));
+      if(urgentItems.length){
+        const breakdown=E('div','urgent-breakdown');
+        for(let day=0;day<=3;day++){const tile=E('div','urgent-day');tile.append(E('strong','',String(urgentItems.filter(x=>x.day===day).length)),E('span','',day===0?'Due today':day===1?'Tomorrow':day+' days'));breakdown.append(tile);}
+        el.append(breakdown);
+        for(const item of urgentItems){const row=E('div','desk-item'),body=E('div');body.append(B(item.title,item.open,'desk-item-title'),E('p','',item.detail));row.append(body,E('span','urgent-days',item.day===0?'Due today':item.day===1?'1 day left':item.day+' days left'));el.append(row);}
+      }else el.append(E('div','desk-empty','No active deadlines within the next 3 days.'));
+      el.append(B('View urgent applications',urgentGo,'desk-more'));return el;
+    }
     const followItems=follows.map(r=>({title:r.payload.org+' — '+r.payload.title,detail:r.payload.next_step||('Review due '+r.payload.follow_up),open:()=>mailLink(r)}));
     const leadItems=leads.map(c=>({title:c.org?c.org+' — '+(c.title||'Opportunity'):(c.url?'Unverified URL — awaiting assessment':'Manual lead'),detail:(c.assessmentStatus==='Preliminary'?'Preliminary scan — full research pending':c.draft?.org?'Assessment available':c.assessmentStatus||'Awaiting assessment')+' · '+(c.category||'Unclassified'),open:()=>openLead(c)}));
+    const urgentCard=urgentPanel();
+    if(hero)hero.replaceChildren(urgentCard);
     root.replaceChildren(
-      card('urgent','Applications due soon','Today through the next 3 days',urgentItems,'No active deadlines in the next 3 days.','View urgent applications',()=>{showPage('pipeline');clearFilters();setMode('Urgent');$('pipeline-title').scrollIntoView({block:'start'});}),
+      ...(hero?[]:[urgentCard]),
       card('follow','Follow-ups due','Application follow-ups · Gmail and manual records',followItems,'No application follow-ups currently due.','View all follow-ups',()=>{showPage('mail');mailFilter='Follow-up due';$('mail-search').value='';$('mail-cat').value='';renderMail();},mailLoaded&&!mailError),
       card('new','Opportunities to review','Pending discoveries and links you added',leadItems,'No pending opportunities to review.','Open review queue',()=>{showPage('intake');$('intake-status').value='Pending';$('intake-search').value='';$('intake-cat').value='';renderIntake();}),
       card('changes','What has changed?','Latest 7 calendar days · mail and proposed deadline changes',changes.map(x=>({title:x.title,detail:x.date+' · '+x.detail,open:x.open})),'No recent mail activity or deadline-change suggestions.','View recent correspondence',()=>{showPage('mail');mailFilter='All';$('mail-search').value='';$('mail-cat').value='';renderMail();},mailLoaded&&!mailError)
